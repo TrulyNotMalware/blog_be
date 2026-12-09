@@ -13,7 +13,7 @@ bcrypt==5.1.0
 httpx==0.29.0
 
 # Transitive security floors: the parent packages do not require these versions.
-anyio>=4.14.2
+anyio>=4.16.0
 certifi>=2026.10.18
 cryptography>=50.0.0
 
