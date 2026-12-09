@@ -15,7 +15,7 @@ httpx==0.29.0
 # Transitive security floors: the parent packages do not require these versions.
 anyio>=4.14.2
 certifi>=2026.10.18
-cryptography>=50.0.0
+cryptography>=51.0.1
 
 pytest==9.2.0
 pytest-asyncio==1.5.0
