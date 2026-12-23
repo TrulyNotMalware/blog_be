@@ -97,14 +97,8 @@ class PostRepository:
         return (await session.execute(stmt)).scalars().unique().all()
 
     async def get_nav(self, post: Post) -> tuple[Post | None, Post | None]:
-        """Return (prev, next) published posts relative to *post*.
-
-        Ordering: DESC(date), ASC(id). Deliberately ignores `featured` —
-        readers expect chronological neighbours regardless of pin status,
-        even though list_published sorts pinned posts to the top.
-        prev = older (comes after in the list); next = newer (comes before in list).
-        """
-        # prev: same date but lexicographically greater id, OR earlier date
+        """prev is the older post, next the newer. Unlike list_published this ignores
+        `featured`: readers expect chronological neighbours."""
         prev_stmt = (
             select(Post)
             .where(
@@ -120,7 +114,6 @@ class PostRepository:
             .order_by(desc(Post.date), Post.id)
             .limit(1)
         )
-        # next: same date but lexicographically smaller id, OR later date
         next_stmt = (
             select(Post)
             .where(
@@ -147,7 +140,6 @@ class PostRepository:
         page: int,
         page_size: int,
     ) -> tuple[Sequence[Post], int]:
-        # Escape ILIKE wildcards (%, _, \) so `q="%"` can't trigger a full-table scan.
         escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pattern = f"%{escaped}%"
         score_expr = (

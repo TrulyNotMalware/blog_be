@@ -1,5 +1,3 @@
-"""The engine applies the configured pool size and server-side timeouts."""
-
 from sqlalchemy import text
 from sqlalchemy.pool import QueuePool
 

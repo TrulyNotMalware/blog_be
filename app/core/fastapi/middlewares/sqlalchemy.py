@@ -6,8 +6,6 @@ from app.core.db.session import reset_session_context, session, set_session_cont
 
 
 class SQLAlchemyMiddleware:
-    """Bind a unique session context to every ASGI request and clean it up after."""
-
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 

@@ -36,6 +36,5 @@ def _tag_service() -> TagService:
 
 
 async def get_tag_service() -> TagService:
-    # async def: a plain def dependency runs in the threadpool, where every
-    # request would queue behind bcrypt logins.
+    # A plain def would run in the threadpool, queued behind bcrypt logins.
     return _tag_service()

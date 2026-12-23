@@ -1,17 +1,20 @@
 import hmac
 import time
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
 from starlette.types import ASGIApp
 
+from api.integrations.draft_mcp import DRAFT_MCP_PATH, create_draft_mcp
+from api.integrations.drafts import router as drafts_router
 from api.root_router import root_router
 from app.core.config.config import loader
 from app.core.db.schema import init_schema
@@ -22,11 +25,10 @@ from app.core.exception.exception_handlers import (
     validation_exception_handler,
 )
 from app.core.fastapi.middlewares.sqlalchemy import SQLAlchemyMiddleware
+from app.core.fastapi.nul_characters import reject_nul_in_request
 
 
 class LoginRateLimitMiddleware(BaseHTTPMiddleware):
-    """5 login attempts per IP per 60 s to limit brute-force."""
-
     def __init__(
         self,
         app: ASGIApp,
@@ -42,12 +44,9 @@ class LoginRateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(
         self, request: Request, call_next: RequestResponseEndpoint
     ) -> Response:
-        if request.url.path.endswith("/auth/login") and request.method == "POST":
-            # In-process limiter — resets on restart and does not coordinate across
-            # workers. Keep WORKERS=1 in prod or move to Redis.
-            # Keyed on the peer address: uvicorn already resolves X-Forwarded-For
-            # from trusted proxies (--forwarded-allow-ips). Reading the header here
-            # would let a direct caller pick a fresh bucket for every attempt.
+        if request.scope["path"].endswith("/auth/login") and request.method == "POST":
+            # uvicorn already resolves X-Forwarded-For from trusted proxies. Reading the
+            # header here would let a caller pick a fresh bucket for every attempt.
             ip = (request.client.host if request.client else None) or "unknown"
             now = time.monotonic()
             window = [t for t in self._attempts.get(ip, []) if now - t < self._window]
@@ -62,8 +61,6 @@ class LoginRateLimitMiddleware(BaseHTTPMiddleware):
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    """Local/test only — in prod the gateway sets these headers."""
-
     async def dispatch(
         self, request: Request, call_next: RequestResponseEndpoint
     ) -> Response:
@@ -77,23 +74,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 
 class GatewaySharedSecretMiddleware(BaseHTTPMiddleware):
-    """Reject requests that did not traverse the gateway.
-
-    The gateway attaches `X-Gateway-Auth: <secret>` to every downstream call
-    via GatewayHopHeaderFilter; the backend timing-safe compares it against
-    `GATEWAY_SHARED_SECRET`. This is a second line of defense behind the
-    NetworkPolicy. Empty secret disables enforcement — must be set in prod.
-
-    Bypass paths:
-      * `/healthz`              — k8s probes (no client to set the header).
-      * `/.well-known/jwks.json` — the gateway's NimbusReactiveJwtDecoder
-                                   fetches this directly without going through
-                                   the gateway chain, so no hop header is
-                                   stamped. The endpoint exposes only the
-                                   public key; NetworkPolicy continues to
-                                   restrict who can reach it.
-    """
-
+    # Neither caller sends the hop header: k8s probes, and the gateway's own JWKS fetch,
+    # which does not go through its filter chain.
     PROBE_PATHS = ("/healthz", "/.well-known/jwks.json")
     HEADER = "X-Gateway-Auth"
 
@@ -106,7 +88,9 @@ class GatewaySharedSecretMiddleware(BaseHTTPMiddleware):
     ) -> Response:
         if not self._expected:
             return await call_next(request)
-        if request.url.path in self.PROBE_PATHS:
+        # Not request.url.path: on Starlette < 1.0.1 a forged Host header could make it
+        # read "/healthz" for any route (CVE-2026-48710).
+        if request.scope["path"] in self.PROBE_PATHS:
             return await call_next(request)
         supplied = request.headers.get(self.HEADER, "")
         if not _constant_time_equal(supplied, self._expected):
@@ -119,26 +103,22 @@ class GatewaySharedSecretMiddleware(BaseHTTPMiddleware):
 
 
 def _constant_time_equal(a: str, b: str) -> bool:
-    """Constant-time string compare to defend against timing oracles."""
     return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
 @asynccontextmanager
-async def lifespan(_application: FastAPI) -> AsyncGenerator[None]:
+async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
     init_engines(database_url=loader.config.DATABASE_URL, echo=loader.config.DEBUG)
     await init_schema()
     try:
-        yield
+        async with application.state.run_draft_mcp():
+            yield
     finally:
         await dispose_engines()
 
 
 def init_middleware() -> list[Middleware]:
-    """Middleware order: outermost first (first request, last response).
-
-    In prod the gateway handles CORS / security headers / rate limit; the
-    backend only verifies the gateway-hop secret.
-    """
+    """Outermost first. In prod the gateway does CORS, security headers, rate limit."""
     cfg = loader.config
     middleware: list[Middleware] = []
 
@@ -177,9 +157,20 @@ def init_app() -> FastAPI:
         docs_url=None if is_prod else "/swagger_ui",
         redoc_url=None if is_prod else "/redoc",
         openapi_url=None if is_prod else "/openapi.json",
+        # A slash redirect is built from the Host header; behind the gateway that is
+        # the in-cluster service name, which the 307 would hand to the client.
+        redirect_slashes=False,
+        max_body_size=loader.config.MAX_REQUEST_BODY_BYTES,
         middleware=init_middleware(),
+        dependencies=[Depends(reject_nul_in_request)],
     )
     application.include_router(root_router)
+    application.state.run_draft_mcp = nullcontext
+    if loader.config.DRAFT_TOKEN_SHA256:
+        application.include_router(drafts_router)
+        mcp_server, mcp_app = create_draft_mcp()
+        application.router.routes.append(Route(DRAFT_MCP_PATH, endpoint=mcp_app))
+        application.state.run_draft_mcp = mcp_server.session_manager.run
     application.add_exception_handler(CustomException, custom_exception_handler)
     application.add_exception_handler(
         RequestValidationError,

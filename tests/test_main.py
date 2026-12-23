@@ -6,8 +6,7 @@ from app.core.config.config import loader
 
 
 def test_main_bounds_graceful_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
-    # main() writes ENV and DEBUG into os.environ; setting them here first makes
-    # monkeypatch restore them afterwards.
+    # main() writes both to os.environ; setting them lets monkeypatch restore them.
     monkeypatch.setenv("ENV", "local")
     monkeypatch.setenv("DEBUG", "False")
     calls: list[dict[str, object]] = []

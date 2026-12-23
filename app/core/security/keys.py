@@ -1,10 +1,3 @@
-"""RSA key loading for RS256 JWT issuance and JWKS serving.
-
-The PEM is parsed once per process and cached. Rotation works by updating
-`JWT_PRIVATE_KEY_PEM` (a new Secret value) and restarting the pod — the cache
-is keyed on the PEM string itself, so a different PEM yields a fresh load.
-"""
-
 from __future__ import annotations
 
 import json
@@ -39,8 +32,6 @@ def public_key() -> RSAPublicKey:
 
 
 def public_jwk() -> dict[str, Any]:
-    """Public key as a JWK with `kid`, `use=sig`, `alg=RS256` populated."""
-    # Local import keeps the JWKS-only dependency out of the auth hot path.
     from jwt.algorithms import RSAAlgorithm
 
     jwk_raw = RSAAlgorithm.to_jwk(public_key())

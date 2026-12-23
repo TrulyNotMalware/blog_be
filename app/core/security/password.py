@@ -1,9 +1,7 @@
 import bcrypt
 
-# bcrypt only considers the first 72 bytes of the password. bcrypt < 5 truncated
-# silently; bcrypt >= 5 raises ValueError instead. We truncate ourselves to keep
-# the historic behaviour: an over-long login password yields a normal auth result
-# (not a 500), and hashes generated under the old silent-truncation stay verifiable.
+# bcrypt >= 5 raises ValueError above 72 bytes where older versions truncated silently.
+# Truncating here avoids a 500 and keeps hashes made by those versions verifiable.
 _BCRYPT_MAX_BYTES = 72
 
 

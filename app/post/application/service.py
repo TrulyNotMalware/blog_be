@@ -130,6 +130,5 @@ def _post_service() -> PostService:
 
 
 async def get_post_service() -> PostService:
-    # async def: a plain def dependency runs in the threadpool, where every
-    # request would queue behind bcrypt logins.
+    # A plain def would run in the threadpool, queued behind bcrypt logins.
     return _post_service()

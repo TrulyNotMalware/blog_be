@@ -8,7 +8,7 @@ from app.core.db.transactional import Transactional
 from app.core.exception.codes import ErrorCode
 from app.core.exception.error_base import ContentNotFound, CustomException
 
-_MAX_CONTENT_BYTES = 64 * 1024  # 64 KB
+_MAX_CONTENT_BYTES = 64 * 1024
 
 
 class ContentService:
@@ -48,6 +48,5 @@ def _content_service() -> ContentService:
 
 
 async def get_content_service() -> ContentService:
-    # async def: a plain def dependency runs in the threadpool, where every
-    # request would queue behind bcrypt logins.
+    # A plain def would run in the threadpool, queued behind bcrypt logins.
     return _content_service()

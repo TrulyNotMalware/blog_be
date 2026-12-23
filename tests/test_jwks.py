@@ -1,8 +1,3 @@
-"""JWKS endpoint shape check + end-to-end "issue here, verify from JWKS"
-proof that verifiers (gateway, future services) can actually consume what
-this server publishes.
-"""
-
 from __future__ import annotations
 
 import jwt
@@ -36,17 +31,12 @@ async def test_jwks_endpoint_returns_signing_public_key() -> None:
     assert jwk["alg"] == "RS256"
     assert jwk["use"] == "sig"
     assert jwk["kid"] == TEST_RSA_KID
-    # RSA JWK must expose modulus + exponent.
     assert jwk["n"]
     assert jwk["e"]
 
 
 @pytest.mark.asyncio
 async def test_jwks_published_key_can_verify_issued_token() -> None:
-    """Mint a token via the normal issuance path, then verify it using ONLY
-    the JWK published over the wire (n/e/kid). This guards against shape
-    regressions where the JWKS would look correct but not actually be usable
-    by a stranger verifier (kid mismatch, alg confusion, etc.)."""
     async with AsyncClient(
         transport=ASGITransport(app=_make_app()), base_url="http://t"
     ) as c:
@@ -56,8 +46,7 @@ async def test_jwks_published_key_can_verify_issued_token() -> None:
 
     token = issue_access_token(subject="admin", token_version=1)
 
-    # The verifier here pretends to be an external service: no access to
-    # `keys.public_key()`, only the JWKS payload.
+    # Like an external verifier: only the JWKS payload, never keys.public_key().
     pubkey = jwt.PyJWK.from_dict(jwk).key
     decoded = jwt.decode(
         token,
@@ -70,17 +59,12 @@ async def test_jwks_published_key_can_verify_issued_token() -> None:
     assert decoded["typ"] == "access"
     assert decoded["aud"] == "blog-be"
 
-    # And the kid in the token header must point at the JWK kid.
     header = jwt.get_unverified_header(token)
     assert header["kid"] == jwk["kid"]
 
 
 @pytest.mark.asyncio
 async def test_external_verifier_rejects_wrong_audience() -> None:
-    """An external verifier that expects a different `aud` must reject the token.
-    Catches cross-service token replay: a blog-be token must NOT verify against
-    a verifier configured for `file-be`, even though signature + issuer match.
-    """
     async with AsyncClient(
         transport=ASGITransport(app=_make_app()), base_url="http://t"
     ) as c:

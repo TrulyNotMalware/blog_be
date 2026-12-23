@@ -72,8 +72,7 @@ async def init_tables() -> None:
 
 
 class _RoutedSession(Session):
-    """Single-engine session class. Kept as a sync_session_class so a future
-    read/write split only needs to override get_bind."""
+    """Kept so that a future read/write split only has to change get_bind."""
 
     def get_bind(
         self,

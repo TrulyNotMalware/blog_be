@@ -1,5 +1,3 @@
-"""Token-version revocation + access/refresh rotation tests."""
-
 from httpx import AsyncClient
 
 
@@ -22,7 +20,6 @@ async def test_access_token_works_on_admin_endpoint(client: AsyncClient) -> None
 
 
 async def test_refresh_token_rejected_on_admin_endpoint(client: AsyncClient) -> None:
-    """Refresh tokens must NOT grant API access — only /v1/auth/refresh accepts them."""
     _, refresh = await _login(client)
     r = await client.get(
         "/v1/admin/posts", headers={"Authorization": f"Bearer {refresh}"}
@@ -31,7 +28,6 @@ async def test_refresh_token_rejected_on_admin_endpoint(client: AsyncClient) -> 
 
 
 async def test_access_token_rejected_on_refresh_endpoint(client: AsyncClient) -> None:
-    """Access tokens must NOT be accepted on /v1/auth/refresh."""
     access, _ = await _login(client)
     r = await client.post("/v1/auth/refresh", json={"refreshToken": access})
     assert r.status_code == 401
@@ -47,7 +43,6 @@ async def test_refresh_rotates_both_tokens(client: AsyncClient) -> None:
     assert access2 != access1
     assert refresh2 != refresh1
 
-    # New access token works.
     r2 = await client.get(
         "/v1/admin/posts", headers={"Authorization": f"Bearer {access2}"}
     )
@@ -63,13 +58,11 @@ async def test_logout_revokes_both_tokens(client: AsyncClient) -> None:
     )
     assert r_logout.status_code == 200
 
-    # Old access token rejected.
     r_admin = await client.get(
         "/v1/admin/posts", headers={"Authorization": f"Bearer {access}"}
     )
     assert r_admin.status_code == 401
 
-    # Old refresh token rejected.
     r_refresh = await client.post("/v1/auth/refresh", json={"refreshToken": refresh})
     assert r_refresh.status_code == 401
 

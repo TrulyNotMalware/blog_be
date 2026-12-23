@@ -10,14 +10,7 @@ RefreshStatus = Literal["active", "rotated", "revoked"]
 
 
 class RefreshToken(Base):
-    """One row per issued refresh token (rotating-jti token family).
-
-    State machine: active -> rotated (normal refresh) or active -> revoked
-    (logout / reuse-detection family revocation). A `rotated` jti replayed on
-    /refresh means the token was already exchanged once — treated as theft and
-    revokes the whole subject family. Expired `active` rows are treated as
-    invalid at lookup time; pruning them is a future cron (no scheduler here).
-    """
+    """Replaying a `rotated` jti is treated as theft and revokes the whole family."""
 
     __tablename__ = "refresh_tokens"
 

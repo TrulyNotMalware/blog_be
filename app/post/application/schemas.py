@@ -86,8 +86,8 @@ class PostUpdate(_Camel):
     )
     @classmethod
     def _reject_null(cls, v: object) -> object:
-        # Runs only for fields the client sent. An explicit null for these NOT NULL
-        # columns would otherwise fail at flush time as an IntegrityError (500).
+        # Runs only for fields the client sent. These columns are NOT NULL, so a null
+        # would otherwise be a 500 at flush.
         if v is None:
             raise ValueError("must not be null")
         return v
