@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 
 import jwt
 import pytest
@@ -14,7 +15,7 @@ def test_decode_accepts_issued_access_token() -> None:
     assert decode_token(token)["sub"] == "admin"
 
 
-@pytest.mark.parametrize("missing", ["exp", "iat", "sub"])
+@pytest.mark.parametrize("missing", ["exp", "iat", "sub", "pwv"])
 def test_decode_rejects_token_without_required_claim(missing: str) -> None:
     cfg = loader.config
     now = datetime.now(tz=UTC)
@@ -25,8 +26,12 @@ def test_decode_rejects_token_without_required_claim(missing: str) -> None:
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=5)).timestamp()),
         "tv": 1,
+        "pwv": sha256(cfg.ADMIN_PASSWORD_HASH.encode()).hexdigest()[:16],
         "typ": "access",
     }
+    complete = jwt.encode(claims, keys.private_key(), algorithm=JWT_ALGORITHM)
+    assert decode_token(complete)["sub"] == "admin"
+
     del claims[missing]
     token = jwt.encode(claims, keys.private_key(), algorithm=JWT_ALGORITHM)
     with pytest.raises(Unauthorized):

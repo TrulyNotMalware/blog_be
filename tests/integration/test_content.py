@@ -1,5 +1,3 @@
-"""Integration tests for GET/PUT /v1/content/{key}."""
-
 import datetime as dt
 
 from httpx import AsyncClient
@@ -59,7 +57,6 @@ async def test_invalid_key_returns_422(client: AsyncClient) -> None:
 async def test_oversized_content_returns_422(
     client: AsyncClient, auth_headers: dict[str, str]
 ) -> None:
-    # Build a content dict whose JSON serialisation exceeds 64 KB
     big = {"data": "x" * (64 * 1024 + 1)}
     r = await client.put(
         "/v1/content/about", json={"content": big}, headers=auth_headers

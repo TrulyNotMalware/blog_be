@@ -1,4 +1,5 @@
 .venv/
+.venv.*/
 .git/
 .github/
 .idea/
@@ -22,6 +23,12 @@ htmlcov/
 
 docs/
 tests/
+
+# Deploy manifests and local tooling are not runtime files. k8s-local/ is where
+# real Secret manifests end up, and `COPY . .` would bake them into the image.
+k8s/
+k8s-local/
+scripts/
 
 docker-compose.yml
 Dockerfile

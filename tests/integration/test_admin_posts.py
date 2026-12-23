@@ -1,5 +1,3 @@
-"""Integration tests for GET /v1/admin/posts and GET /v1/admin/posts/{id}."""
-
 from collections.abc import Awaitable, Callable
 
 from httpx import AsyncClient
@@ -10,19 +8,9 @@ _Insert = Callable[..., Awaitable[None]]
 _MakePost = Callable[..., Post]
 
 
-# ---------------------------------------------------------------------------
-# GET /v1/admin/posts — auth guard
-# ---------------------------------------------------------------------------
-
-
 async def test_list_admin_posts_no_auth_returns_401(client: AsyncClient) -> None:
     r = await client.get("/v1/admin/posts")
     assert r.status_code == 401
-
-
-# ---------------------------------------------------------------------------
-# GET /v1/admin/posts — drafts AND published both returned
-# ---------------------------------------------------------------------------
 
 
 async def test_list_admin_posts_includes_drafts_and_published(
@@ -41,11 +29,6 @@ async def test_list_admin_posts_includes_drafts_and_published(
     ids = {item["id"] for item in body["items"]}
     assert "pub-post" in ids
     assert "draft-post" in ids
-
-
-# ---------------------------------------------------------------------------
-# GET /v1/admin/posts?status= filters
-# ---------------------------------------------------------------------------
 
 
 async def test_list_admin_posts_filter_status_draft(
@@ -105,11 +88,6 @@ async def test_list_admin_posts_filter_status_published(
     assert "draft1" not in ids
 
 
-# ---------------------------------------------------------------------------
-# GET /v1/admin/posts?tag= filter (works with drafts too)
-# ---------------------------------------------------------------------------
-
-
 async def test_list_admin_posts_filter_tag(
     client: AsyncClient,
     auth_headers: dict[str, str],
@@ -134,11 +112,6 @@ async def test_list_admin_posts_filter_tag(
     assert "pub-no-tag" not in ids
 
 
-# ---------------------------------------------------------------------------
-# GET /v1/admin/posts?kind= filter
-# ---------------------------------------------------------------------------
-
-
 async def test_list_admin_posts_filter_kind(
     client: AsyncClient,
     auth_headers: dict[str, str],
@@ -158,11 +131,6 @@ async def test_list_admin_posts_filter_kind(
     assert "essay1" not in ids
 
 
-# ---------------------------------------------------------------------------
-# GET /v1/admin/posts pagination
-# ---------------------------------------------------------------------------
-
-
 async def test_list_admin_posts_pagination(
     client: AsyncClient,
     auth_headers: dict[str, str],
@@ -172,7 +140,6 @@ async def test_list_admin_posts_pagination(
     posts = [make_post(id=f"post-{i}", status="draft") for i in range(5)]
     await insert(*posts)
 
-    # page 1, pageSize=3 → hasNext=True, total=5
     r = await client.get("/v1/admin/posts?page=1&pageSize=3", headers=auth_headers)
     assert r.status_code == 200
     body = r.json()
@@ -182,7 +149,6 @@ async def test_list_admin_posts_pagination(
     assert body["hasNext"] is True
     assert len(body["items"]) == 3
 
-    # page 2, pageSize=3 → hasNext=False
     r2 = await client.get("/v1/admin/posts?page=2&pageSize=3", headers=auth_headers)
     assert r2.status_code == 200
     body2 = r2.json()
@@ -191,19 +157,9 @@ async def test_list_admin_posts_pagination(
     assert len(body2["items"]) == 2
 
 
-# ---------------------------------------------------------------------------
-# GET /v1/admin/posts/{id} — auth guard
-# ---------------------------------------------------------------------------
-
-
 async def test_get_admin_post_no_auth_returns_401(client: AsyncClient) -> None:
     r = await client.get("/v1/admin/posts/any-id")
     assert r.status_code == 401
-
-
-# ---------------------------------------------------------------------------
-# GET /v1/admin/posts/{id} — draft returns full PostAdmin shape
-# ---------------------------------------------------------------------------
 
 
 async def test_get_admin_post_draft_returns_full_shape(
@@ -228,14 +184,8 @@ async def test_get_admin_post_draft_returns_full_shape(
     assert body["status"] == "draft"
     assert body["content"] == "full body"
     assert body["views"] == 7
-    # camelCase timestamp fields must be present
     assert "createdAt" in body
     assert "updatedAt" in body
-
-
-# ---------------------------------------------------------------------------
-# GET /v1/admin/posts/{id} — non-existent → 404 POST_NOT_FOUND
-# ---------------------------------------------------------------------------
 
 
 async def test_get_admin_post_not_found(
@@ -245,11 +195,6 @@ async def test_get_admin_post_not_found(
     r = await client.get("/v1/admin/posts/does-not-exist", headers=auth_headers)
     assert r.status_code == 404
     assert r.json()["error"]["code"] == "POST_NOT_FOUND"
-
-
-# ---------------------------------------------------------------------------
-# Response shape is camelCase (alias check)
-# ---------------------------------------------------------------------------
 
 
 async def test_list_admin_posts_response_is_camelcase(
@@ -262,10 +207,8 @@ async def test_list_admin_posts_response_is_camelcase(
     r = await client.get("/v1/admin/posts?pageSize=5", headers=auth_headers)
     assert r.status_code == 200
     body = r.json()
-    # Pagination envelope
     assert "pageSize" in body
     assert "hasNext" in body
-    # Per-item admin fields
     item = body["items"][0]
     assert "createdAt" in item
     assert "updatedAt" in item

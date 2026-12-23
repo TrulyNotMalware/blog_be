@@ -1,6 +1,3 @@
-"""Schema bootstrap — thin wrapper that ensures the ORM mappings are imported
-before delegating to `init_tables()` on the writer engine."""
-
 import app.admin.domain.entity
 import app.admin.domain.refresh_token
 import app.content.domain.entity

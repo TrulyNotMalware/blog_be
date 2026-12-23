@@ -1,24 +1,20 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROD_ENV_NAMES = frozenset({"prod", "production"})
 
-# Pinned signing algorithm — see auth.py / keys.py. We deliberately do not
-# expose this as a configurable knob: the JWKS endpoint hardcodes "alg":"RS256",
-# the gateway pins SignatureAlgorithm.RS256, and a runtime mismatch produces
-# silent verification failures that are hard to diagnose.
+# Not a setting: the gateway pins RS256 too, and a mismatch fails silently.
 JWT_ALGORITHM = "RS256"
-# Minimum reasonable length for a hop-proof shared secret. Anything shorter
-# than this is a placeholder and would be brute-forceable from a constant-time
-# comparison side channel.
 _MIN_GATEWAY_SHARED_SECRET_LEN = 32
+_PLACEHOLDER_MARKER = "REPLACE_ME"
 
 
 class Config(BaseSettings):
@@ -33,52 +29,63 @@ class Config(BaseSettings):
     # pods must stay under Postgres max_connections; see k8s/configmap.yaml.
     DB_POOL_SIZE: int = 5
     DB_MAX_OVERFLOW: int = 1
-    # Server-side limits, in ms. pool_timeout only bounds the wait for a pooled
-    # connection; these stop a query stuck on a lock or a stalled server from
-    # holding a request (and shutdown) open indefinitely.
+    # Without these a query stuck on a lock holds the request and shutdown open:
+    # pool_timeout only bounds the wait for a pooled connection.
     DB_STATEMENT_TIMEOUT_MS: int = 15_000
     DB_LOCK_TIMEOUT_MS: int = 5_000
     DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: int = 30_000
-    # uvicorn stops waiting for in-flight requests after this many seconds, so the
-    # lifespan shutdown (engine dispose) still runs before Kubernetes sends SIGKILL.
-    # Keep it above the statement timeout and below terminationGracePeriodSeconds.
+    # Keep it above the statement timeout and below terminationGracePeriodSeconds, so
+    # the lifespan shutdown still runs before Kubernetes sends SIGKILL.
     GRACEFUL_SHUTDOWN_SECONDS: int = 20
 
     CORS_ORIGINS: str = "http://localhost:3000"
 
-    # RS256 (asymmetric). blog_be holds the private PEM and signs; verifiers
-    # (gateway, future services) fetch the public key from /.well-known/jwks.json.
-    # The algorithm itself is pinned via the module-level `JWT_ALGORITHM` constant.
+    # Same value as the gateway's RequestSize filter, which only sees Content-Length.
+    MAX_REQUEST_BODY_BYTES: int = 5_000_000
+
     JWT_PRIVATE_KEY_PEM: str = ""
     JWT_KID: str = "v1"
-    # Short-lived access token + long-lived refresh token (rotation on refresh).
     JWT_ACCESS_EXPIRE_MINUTES: int = 15
-    JWT_REFRESH_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
+    JWT_REFRESH_EXPIRE_MINUTES: int = 60 * 24 * 7
     JWT_ISSUER: str = "blog-be"
-    # `aud` claim — identifies which verifier(s) the token is intended for. Defaults to
-    # this service's own identifier so a leaked token cannot be replayed against another
-    # backend that happens to trust this issuer's signing key.
+    # Service-specific, so a leaked token cannot be replayed against another backend
+    # that trusts this signing key.
     JWT_AUDIENCE: str = "blog-be"
 
     ADMIN_USERNAME: str = "admin"
     ADMIN_PASSWORD_HASH: str = ""
 
-    # Shared secret carried in `X-Gateway-Auth` to prove a request traversed the
-    # gateway. Empty = enforcement disabled (must be set in prod).
+    # Empty = the X-Gateway-Auth check is disabled (rejected in prod).
     GATEWAY_SHARED_SECRET: str = ""
+
+    # Empty = the /integrations paths do not exist.
+    DRAFT_TOKEN_SHA256: str = ""
+    # Requests without an Origin header (servers, scripts) are not affected.
+    DRAFT_MCP_ALLOWED_ORIGINS: str = "https://claude.ai,https://claude.com"
+    # Submissions stop while this many posts have status "draft".
+    DRAFT_MAX_PENDING: int = 50
 
     model_config = SettingsConfigDict(
         env_file_encoding="utf-8",
         extra="ignore",
+        # Validation errors end up in the crash log, and the likeliest mistake is
+        # to configure a secret where its hash belongs.
+        hide_input_in_errors=True,
     )
+
+    @field_validator("DRAFT_TOKEN_SHA256")
+    @classmethod
+    def _check_draft_token_hash(cls, v: str) -> str:
+        if v and not re.fullmatch(r"[0-9a-fA-F]{64}", v):
+            msg = "DRAFT_TOKEN_SHA256 must be exactly 64 hex characters"
+            raise ValueError(msg)
+        return v.lower()
 
     @model_validator(mode="after")
     def _prod_checks(self) -> Config:
         if self.is_prod:
             self._check_prod_jwt_private_key()
-            # Whitespace-only kid is still effectively unset: the gateway's
-            # KidPresenceValidator rejects blank kids, so issuance would
-            # silently mint tokens no verifier accepts.
+            # The gateway's KidPresenceValidator rejects tokens with a blank kid.
             if not self.JWT_KID.strip():
                 msg = "JWT_KID must be a non-blank string in prod"
                 raise ValueError(msg)
@@ -97,9 +104,6 @@ class Config(BaseSettings):
                 pem.encode("utf-8"), password=None
             )
         except Exception as e:
-            # Boot must fail loudly here rather than at first /auth/login when
-            # `keys.private_key()` is called — operators see the misconfiguration
-            # in the crash log instead of as a 500 in production traffic.
             msg = "JWT_PRIVATE_KEY_PEM is not a valid PEM-encoded private key"
             raise ValueError(msg) from e
         if not isinstance(key, RSAPrivateKey):
@@ -107,17 +111,16 @@ class Config(BaseSettings):
             raise TypeError(msg)
 
     def _check_prod_gateway_secret(self) -> None:
-        # Prod auth (`require_admin`) trusts X-User-ID stamped by the gateway.
-        # An empty GATEWAY_SHARED_SECRET silently disables the hop-proof check
-        # in GatewaySharedSecretMiddleware, so any pod that can reach blog_be
-        # directly (NetworkPolicy bypass, future ingress mistake) would inherit
-        # admin trust by forging the header. Enforce it here at startup.
         secret = self.GATEWAY_SHARED_SECRET.strip()
         if not secret:
             msg = (
                 "GATEWAY_SHARED_SECRET must be set in prod — "
-                "blank disables hop-proof and lets header-spoofers gain admin"
+                "blank lets any in-cluster caller skip the gateway"
             )
+            raise ValueError(msg)
+        if _PLACEHOLDER_MARKER in secret:
+            # The public placeholder in k8s/secret.example.yaml passes the length check.
+            msg = "GATEWAY_SHARED_SECRET is still the placeholder from the template"
             raise ValueError(msg)
         if len(secret) < _MIN_GATEWAY_SHARED_SECRET_LEN:
             msg = (
@@ -129,27 +132,21 @@ class Config(BaseSettings):
 
     @property
     def is_prod(self) -> bool:
-        """Normalize ENV variants (prod/production, casing) into one boolean.
-
-        Always go through this property — direct `ENV == "prod"` comparisons
-        miss the `production` spelling and fall out of sync.
-        """
+        """Use this, not `ENV == "prod"`, which misses the `production` spelling."""
         return self.ENV.lower() in PROD_ENV_NAMES
 
     @property
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
+    @property
+    def draft_mcp_allowed_origins_list(self) -> list[str]:
+        origins = self.DRAFT_MCP_ALLOWED_ORIGINS.split(",")
+        return [o.strip() for o in origins if o.strip()]
+
 
 def _resolve_env_files() -> tuple[Path, ...]:
-    """Layered env files, Next.js-style.
-
-    Load order (later files override earlier ones):
-        .env  <  .env.{env}  <  .env.local  <  .env.{env}.local
-
-    `{env}` comes from the `ENV` environment variable, set by `main.py --env`.
-    Missing files are silently skipped.
-    """
+    """Later files override earlier ones."""
     env = os.environ.get("ENV", "local").lower()
     candidates = [
         Path(".env"),
@@ -157,7 +154,6 @@ def _resolve_env_files() -> tuple[Path, ...]:
         Path(".env.local"),
         Path(f".env.{env}.local"),
     ]
-    # Read both spellings so `.env.prod` and `.env.production` are interchangeable.
     if env in PROD_ENV_NAMES:
         for alias in PROD_ENV_NAMES - {env}:
             candidates.extend(
@@ -177,9 +173,6 @@ class ConfigLoader:
     def config(self) -> Config:
         if self._config is None:
             files = _resolve_env_files()
-            # `_env_file` is the pydantic-settings runtime override for the
-            # class-level `env_file` setting. Passing a tuple loads each in
-            # order and merges; later files override earlier ones.
             self._config = Config(_env_file=files or None)  # type: ignore[call-arg]
         return self._config
 

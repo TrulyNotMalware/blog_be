@@ -15,7 +15,6 @@ async def test_missing_q_returns_422(client: AsyncClient) -> None:
 
 
 async def test_empty_q_returns_422(client: AsyncClient) -> None:
-    # min_length=1 on Query — FastAPI/pydantic returns 422
     r = await client.get("/v1/search", params={"q": ""})
     assert r.status_code == 422
 
@@ -38,7 +37,6 @@ async def test_title_match_weighted_first(
     insert: _Insert,
     make_post: _MakePost,
 ) -> None:
-    # "spring" in title (score 3) vs only in excerpt (score 2)
     await insert(
         make_post(
             id="title-match",
@@ -125,8 +123,8 @@ async def test_pagination_is_stable_when_score_and_date_tie(
     insert: _Insert,
     make_post: _MakePost,
 ) -> None:
-    # Equal (score, date) rows have no defined order in Postgres; without a unique
-    # tiebreaker, LIMIT/OFFSET pages repeated some posts and skipped others.
+    # Without a unique tiebreaker, pages of equal (score, date) rows repeat some posts
+    # and skip others.
     ids = [f"p{i:03d}" for i in range(200)]
     await insert(*(make_post(id=i, title="tie post") for i in ids))
     seen: list[str] = []

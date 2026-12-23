@@ -39,3 +39,21 @@ class ContentNotFound(CustomException):
 class Forbidden(CustomException):
     def __init__(self, message: str = "Insufficient permissions") -> None:
         super().__init__(ErrorCode.FORBIDDEN, message, 403)
+
+
+class DraftLimitReached(CustomException):
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            ErrorCode.DRAFT_LIMIT_REACHED,
+            f"{limit} or more drafts are already waiting for review",
+            429,
+        )
+
+
+class UnknownTags(CustomException):
+    def __init__(self, names: list[str]) -> None:
+        super().__init__(
+            ErrorCode.VALIDATION_ERROR,
+            f"Unknown tags: {', '.join(names)}. Only existing tags can be used",
+            422,
+        )

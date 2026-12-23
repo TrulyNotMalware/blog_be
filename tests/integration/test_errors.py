@@ -12,7 +12,7 @@ async def test_error_envelope_shape(client: AsyncClient) -> None:
 
 
 async def test_validation_error_envelope(client: AsyncClient) -> None:
-    # pageSize > 100 violates the Query(le=100) constraint
+    # pageSize is capped at 100.
     r = await client.get("/v1/posts", params={"pageSize": 101})
     assert r.status_code == 422
     body = r.json()

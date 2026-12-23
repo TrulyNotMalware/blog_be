@@ -1,12 +1,5 @@
-"""Smoke / unit test fixtures.
-
-Integration tests live under `tests/integration/` and are skipped when
-`TEST_DATABASE_URL` is not set. They TRUNCATE every table before each test, so
-point them at a dedicated database, never the one the app uses:
-
-    TEST_DATABASE_URL=postgresql+asyncpg://blog:blog@localhost:5432/blog_test \
-        pytest -m integration
-"""
+"""Integration tests TRUNCATE every table: never point TEST_DATABASE_URL at the
+database the app uses."""
 
 import os
 from collections.abc import AsyncIterator
@@ -36,27 +29,19 @@ def _generate_test_pem() -> str:
     ).decode()
 
 
-# Generated once per pytest run. Stable for the duration of the process so that
-# `keys.private_key()` caches the parsed key consistently across tests.
 TEST_RSA_PRIVATE_PEM = _generate_test_pem()
 
 
 @pytest.fixture(autouse=True)
 def _patch_test_rsa_keys(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Inject the test RSA key + kid into the currently-cached Config.
-
-    Tests that swap `loader._config` for a fresh Config (e.g. test_auth_modes)
-    must supply JWT_PRIVATE_KEY_PEM / JWT_KID themselves — this patch only
-    affects the instance live at the start of the test.
-    """
+    """Tests that replace `loader._config` must supply the key and kid themselves."""
     cfg = loader.config
     monkeypatch.setattr(cfg, "JWT_PRIVATE_KEY_PEM", TEST_RSA_PRIVATE_PEM)
     monkeypatch.setattr(cfg, "JWT_KID", TEST_RSA_KID)
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    # `pytestmark` in a conftest.py does not mark tests, so apply the
-    # `integration` marker by path — this is what makes `-m integration` work.
+    # `pytestmark` in a conftest.py does not mark tests.
     integration_dir = "tests/integration/"
     for item in items:
         if integration_dir in str(item.path):

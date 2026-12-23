@@ -9,7 +9,7 @@ from app.core.pagination import MAX_PAGE
 async def test_page_above_max_is_rejected(
     client: AsyncClient, path: str, page: int
 ) -> None:
-    # 10**20 overflows the int64 OFFSET; it must be a 422, not a database error.
+    # 10**20 would overflow the int64 OFFSET.
     sep = "&" if "?" in path else "?"
     r = await client.get(f"{path}{sep}page={page}")
     assert r.status_code == 422

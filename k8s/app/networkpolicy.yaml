@@ -1,5 +1,7 @@
-# Default-deny in the namespace, then explicit allows.
-# `app-ingress` permits the Gateway data plane to reach the app.
+# These policies only take effect on a CNI that enforces NetworkPolicy. Flannel
+# alone (e.g. OKE's default) accepts the objects and filters nothing: every pod
+# in the cluster can then reach the app and Postgres ports directly.
+#
 # Currently: self-operated Spring Cloud Gateway (ns `api-service`).
 # When switching to a different Gateway API implementation, update the namespace label below:
 #   Envoy Gateway: envoy-gateway-system / Istio: istio-system /
@@ -13,7 +15,6 @@ spec:
   podSelector: {}
   policyTypes: ["Ingress", "Egress"]
 ---
-# App is reached from the Gateway data plane.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -33,7 +34,6 @@ spec:
         - port: 8080
           protocol: TCP
 ---
-# App egress: postgres + DNS.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -63,7 +63,6 @@ spec:
         - port: 53
           protocol: TCP
 ---
-# Migration / seed Jobs need the same egress as the app.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -74,7 +73,7 @@ spec:
     matchExpressions:
       - key: app.kubernetes.io/name
         operator: In
-        values: ["blog-migrate", "blog-seed"]
+        values: ["blog-migrate", "blog-seed", "postgres-backup"]
   policyTypes: ["Egress"]
   egress:
     - to:
@@ -95,7 +94,6 @@ spec:
         - port: 53
           protocol: TCP
 ---
-# Postgres is reachable from app + jobs + backup, on 5432.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

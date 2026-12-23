@@ -14,7 +14,6 @@ async def test_nav_first_post_has_no_next(
     insert: _Insert,
     make_post: _MakePost,
 ) -> None:
-    """Newest post (highest date) has no next."""
     await insert(
         make_post(id="old", date=dt.date(2026, 1, 1)),
         make_post(id="new", date=dt.date(2026, 3, 1)),
@@ -31,7 +30,6 @@ async def test_nav_last_post_has_no_prev(
     insert: _Insert,
     make_post: _MakePost,
 ) -> None:
-    """Oldest post (lowest date) has no prev."""
     await insert(
         make_post(id="old", date=dt.date(2026, 1, 1)),
         make_post(id="new", date=dt.date(2026, 3, 1)),
@@ -48,7 +46,6 @@ async def test_nav_middle_post_has_both(
     insert: _Insert,
     make_post: _MakePost,
 ) -> None:
-    """Middle post has both prev and next."""
     await insert(
         make_post(id="a", date=dt.date(2026, 1, 1)),
         make_post(id="b", date=dt.date(2026, 2, 1)),
@@ -66,8 +63,7 @@ async def test_nav_same_date_follows_list_order(
     insert: _Insert,
     make_post: _MakePost,
 ) -> None:
-    """Same date: the list is ordered by id ascending ([a, b, c]), so for b the
-    older neighbour (prev, later in the list) is c and the newer one is a."""
+    """The list is ordered by id here (a, b, c), so b's older neighbour (prev) is c."""
     day = dt.date(2026, 1, 1)
     await insert(
         make_post(id="a", date=day),
@@ -86,7 +82,6 @@ async def test_nav_draft_returns_404(
     insert: _Insert,
     make_post: _MakePost,
 ) -> None:
-    """Draft post id → 404."""
     await insert(make_post(id="dft", status="draft"))
     r = await client.get("/v1/posts/dft/nav")
     assert r.status_code == 404
@@ -94,7 +89,6 @@ async def test_nav_draft_returns_404(
 
 
 async def test_nav_nonexistent_returns_404(client: AsyncClient) -> None:
-    """Non-existent id → 404."""
     r = await client.get("/v1/posts/no-such-post/nav")
     assert r.status_code == 404
     assert r.json()["error"]["code"] == "POST_NOT_FOUND"
@@ -105,7 +99,6 @@ async def test_nav_response_shape(
     insert: _Insert,
     make_post: _MakePost,
 ) -> None:
-    """Response includes id, title, excerpt, date, tags (camelCase)."""
     await insert(
         make_post(id="a", date=dt.date(2026, 1, 1)),
         make_post(id="b", date=dt.date(2026, 2, 1)),
@@ -118,7 +111,6 @@ async def test_nav_response_shape(
     assert "excerpt" in prev
     assert "date" in prev
     assert "tags" in prev
-    # must not expose content or status
     assert "content" not in prev
     assert "status" not in prev
 
@@ -128,7 +120,6 @@ async def test_nav_draft_excluded_from_neighbors(
     insert: _Insert,
     make_post: _MakePost,
 ) -> None:
-    """Draft posts are not returned as prev/next neighbors."""
     await insert(
         make_post(id="old", date=dt.date(2026, 1, 1)),
         make_post(id="dft", date=dt.date(2026, 2, 1), status="draft"),
@@ -137,5 +128,4 @@ async def test_nav_draft_excluded_from_neighbors(
     r = await client.get("/v1/posts/new/nav")
     assert r.status_code == 200
     body = r.json()
-    # draft should be skipped; prev should be "old"
     assert body["prev"]["id"] == "old"

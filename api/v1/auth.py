@@ -1,9 +1,9 @@
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from app.admin.infrastructure.repository import (
@@ -29,9 +29,10 @@ from app.core.security.password import hash_password, verify_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-# Constant-time fallback hash — prevents timing oracle when username doesn't match.
-# Generated once at startup so invalid-username paths still do real bcrypt work.
 _DUMMY_HASH: str = hash_password("__dummy__sentinel__")
+
+# Token responses must not be stored by any cache (RFC 6749 section 5.1).
+_NO_STORE = "no-store"
 
 
 def _refresh_expires_at() -> datetime:
@@ -45,8 +46,9 @@ class _Camel(BaseModel):
 
 
 class LoginRequest(_Camel):
-    username: str
-    password: str
+    username: str = Field(max_length=128)
+    # bcrypt reads 72 bytes; the cap only bounds what an anonymous caller can send.
+    password: str = Field(max_length=1024)
 
 
 class TokenPair(_Camel):
@@ -55,12 +57,13 @@ class TokenPair(_Camel):
 
 
 class RefreshRequest(_Camel):
-    refresh_token: str
+    refresh_token: str = Field(max_length=4096)
 
 
 @router.post("/login", response_model=TokenPair, response_model_by_alias=True)
 @Transactional()
-async def login(payload: LoginRequest) -> TokenPair:
+async def login(payload: LoginRequest, response: Response) -> TokenPair:
+    response.headers["Cache-Control"] = _NO_STORE
     cfg = loader.config
     # Always run bcrypt regardless of username match to prevent timing oracle.
     username_ok = payload.username == cfg.ADMIN_USERNAME
@@ -84,11 +87,11 @@ async def login(payload: LoginRequest) -> TokenPair:
 
 
 @router.post("/refresh", response_model=TokenPair, response_model_by_alias=True)
-async def refresh(payload: RefreshRequest) -> TokenPair:
+async def refresh(payload: RefreshRequest, response: Response) -> TokenPair:
     """Rotate tokens with reuse detection.
 
     The refresh token must still match the current `admins.token_version`
-    (logout / password change invalidates both). Then the presented jti is
+    (logout invalidates both). Then the presented jti is
     rotated via an atomic compare-and-set:
       - `active` (unexpired) -> won the rotation: persist the new jti, issue a
         fresh pair.
@@ -102,6 +105,7 @@ async def refresh(payload: RefreshRequest) -> TokenPair:
     roll it back. The single-connection commit also avoids the pool-starvation
     risk of opening a second session just to persist the kill.
     """
+    response.headers["Cache-Control"] = _NO_STORE
     subject, tv, jti = verify_refresh_token(payload.refresh_token)
 
     reuse_detected = False
@@ -109,16 +113,14 @@ async def refresh(payload: RefreshRequest) -> TokenPair:
     async with session.begin():
         admin = await get_admin(subject)
         if admin is None or admin.token_version != tv:
-            raise Unauthorized("Token has been revoked")  # read-only → rollback ok
+            raise Unauthorized("Token has been revoked")
 
         if await claim_refresh_token_rotation(jti):
             new_refresh, new_jti = issue_refresh_token(subject, tv)
             await record_refresh_token(new_jti, subject, _refresh_expires_at())
         else:
-            # Didn't win the claim: an already-`rotated` jti is a replay (theft) →
-            # kill the family and COMMIT (don't raise inside the block), then 401
-            # outside. Anything else (unknown / revoked / expired-active) is a
-            # plain 401 with no writes.
+            # A `rotated` jti is a replay (theft). Raise only after the block commits,
+            # or the revocation is rolled back.
             row = await get_refresh_token(jti)
             if row is not None and row.status == "rotated":
                 await increment_token_version(subject)
@@ -130,7 +132,7 @@ async def refresh(payload: RefreshRequest) -> TokenPair:
     if reuse_detected:
         raise Unauthorized("Token reuse detected")
 
-    assert new_refresh is not None  # claim succeeded → set; reuse path returned above
+    assert new_refresh is not None
     return TokenPair(
         access_token=issue_access_token(subject, tv),
         refresh_token=new_refresh,
